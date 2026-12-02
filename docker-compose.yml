@@ -14,32 +14,45 @@ services:
       - postgres_data:/var/lib/postgresql/data
     restart: always
 
-  ingestion-service:
-    build: ./ingestion-service
-    container_name: ingestion-service
+  producer-service:
+    build: ./producer-service
+    container_name: producer-service
+
+    depends_on:
+      - kafka
+
+    restart: always
+
+    environment:
+      KAFKA_SERVER: kafka:9092
+      KAFKA_TOPIC: crypto_prices
+
+      FETCH_INTERVAL: 60
+      RETRY_DELAY: 5
+
+  analysis-service:
+    build: ./analysis-service
+    container_name: analysis-service
+
     depends_on:
       - postgres
+
     restart: always
+
     environment:
       DB_HOST: postgres
       DB_NAME: crypto_db
       DB_USER: user
       DB_PASSWORD: x
 
-  analysis-service:
-    build: ./analysis-service
-    container_name: analysis-service
-    depends_on:
-      - postgres
-    restart: always
-    environment:
-       DB_HOST: postgres
-       DB_NAME: crypto_db
-       DB_USER: user
-       DB_PASSWORD: x
-       EMAIL_USER: charbelchantiry@gmail.com
-       EMAIL_PASS: upbzcimdnfmzliik
-       EMAIL_TO: charbelchantiry@gmail.com
+      EMAIL_USER: your_email@gmail.com
+      EMAIL_PASS: your_app_password
+      EMAIL_TO: your_email@gmail.com
+
+      ALERT_THRESHOLD: 3
+      ALERT_COOLDOWN: 300
+      CHECK_INTERVAL: 60
+      RETRY_DELAY: 5
       
   dashboard-service:
     build: ./dashboard-service
@@ -53,6 +66,61 @@ services:
       DB_NAME: crypto_db
       DB_USER: user
       DB_PASSWORD: x
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    restart: always
+
+    depends_on:
+      - zookeeper
+
+    ports:
+      - "9092:9092"
+
+    environment:
+      KAFKA_BROKER_ID: 1
+
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    restart: always
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"  
+
+
+  consumer-service:
+    build: ./consumer-service
+    container_name: consumer-service
+
+    depends_on:
+      - kafka
+      - postgres
+
+    restart: always
+
+    environment:
+      DB_HOST: postgres
+      DB_NAME: crypto_db
+      DB_USER: user
+      DB_PASSWORD: x
+
+      KAFKA_SERVER: kafka:9092
+      KAFKA_TOPIC: crypto_prices
+      KAFKA_GROUP: crypto-consumer-group
+
+      RETRY_DELAY: 5
 
   pgadmin:
     image: dpage/pgadmin4
