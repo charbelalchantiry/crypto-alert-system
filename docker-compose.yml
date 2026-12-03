@@ -75,6 +75,34 @@ services:
       retries: 10
       start_period: 20s
 
+  producer:
+    build: ./producer
+    container_name: producer
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:?}
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:?}
+      KAFKA_TOPIC_REPLICATION_FACTOR: 1  # single-node cluster
+      COINGECKO_BASE_URL: ${COINGECKO_BASE_URL:?}
+      COINS: ${COINS:?}
+      FETCH_INTERVAL: ${FETCH_INTERVAL:?}
+      HTTP_TIMEOUT: ${HTTP_TIMEOUT:?}
+      HTTP_MAX_RETRIES: ${HTTP_MAX_RETRIES:?}
+      HEARTBEAT_FILE: /tmp/producer-heartbeat
+      LOG_LEVEL: ${PRODUCER_LOG_LEVEL:?}
+    # Allow the final flush (up to 30s) to finish after SIGTERM.
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
 volumes:
   kafka-data:
   timescaledb-data:

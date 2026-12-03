@@ -1,6 +1,6 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: only step 1 (infrastructure) is built so far.
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure) and 2 (producer) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -53,4 +53,39 @@ docker compose up -d
 
 ```bash
 docker compose down -v
+```
+
+## Step 2: Producer
+
+`producer/` polls CoinGecko `/simple/price` for BTC, ETH and XRP every `FETCH_INTERVAL` seconds and publishes one JSON message per coin to the Kafka topic `prices.raw` (3 partitions, created at startup), keyed by symbol:
+
+```json
+{"coin": "BTC", "price_usd": 59644.0, "event_ts": "2026-12-02T20:53:24+00:00", "source": "coingecko"}
+```
+
+A coin is only published when CoinGecko's `last_updated_at` is newer than the last delivered message. Invalid data is logged and skipped; HTTP errors and rate limits are retried with backoff.
+
+### Run
+
+`docker compose up -d` starts it with the rest of the stack (copy any new variables from `.env.example` into `.env` first).
+
+### Verify
+
+1. `docker compose ps producer` shows `healthy`, and `docker compose logs producer` shows `Published ...` lines.
+2. Read the messages, with key and partition:
+
+   ```bash
+   docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:19092 --topic prices.raw --from-beginning --timeout-ms 5000 --property print.key=true --property print.partition=true
+   ```
+
+   Each coin always lands in the same partition. The topic is also visible in Kafka UI.
+
+### Tests and lint
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r producer/requirements-dev.txt   # Windows: .venv\Scripts\pip
+cd producer
+../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
+../.venv/bin/pytest
 ```

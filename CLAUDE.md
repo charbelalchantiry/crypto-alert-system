@@ -40,7 +40,8 @@ Rejected: Flink, MySQL, SQL Server, cloud services, Kubernetes, Schema Registry,
 - Python: type hints, logging (no print), small functions, config in one module.
 - Every feature in the README must work. No dead code, no unused endpoints or files.
 - Don't commit local data folders (e.g. `postgres/`).
-
+- When adding or changing an env variable, update both .env and .env.example with the same keys.
+  .env.example gets placeholder values. Never overwrite existing values in .env.
 ## v1 mistakes to avoid
 
 - Column name mismatch between services (`created_at` vs `timestamp`) crashed the dashboard
