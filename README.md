@@ -1,6 +1,6 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB) and 4 (alerts) are built so far.
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts) and 5 (Grafana + Telegram) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -162,3 +162,31 @@ TEST_DATABASE_URL=postgresql://crypto:<POSTGRES_PASSWORD>@localhost:5433/crypto_
 ```
 
 Without `TEST_DATABASE_URL` these tests are skipped.
+
+## Step 5: Grafana dashboards and Telegram notifications
+
+Grafana is fully provisioned from `grafana/` (no manual setup): the TimescaleDB data source, the **Crypto Pipeline** dashboard and a Telegram alert rule.
+
+Dashboard (http://localhost:3000, log in with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`):
+
+- **Latest price** per coin.
+- **Data freshness**: seconds since the newest price; turns red above 3 minutes, when the pipeline is behind or down.
+- **Price per coin**: one chart per coin (repeated from the `coin` variable), bucketed with TimescaleDB `time_bucket()`. Alerts are shown as annotations.
+- **Alerts** table: every SPIKE / DROP with change, window and price.
+
+Notifications: every minute Grafana checks for alert rows written in the last 2 minutes and sends each new one to Telegram, for example: **BTC DROP** -0.96% in 15 min. Price 48252 USD at 2026-12-04 20:16 UTC.
+
+### Telegram setup (one time)
+
+1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a username. Copy the **token** it gives you.
+2. Open your new bot and send it any message (for example `hi`).
+3. In a browser, open `https://api.telegram.org/bot<TOKEN>/getUpdates` and find `"chat":{"id":123456789` in the response. That number is your **chat id**.
+4. Put both in `.env` as `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, then `docker compose up -d grafana`.
+
+Without real values Grafana still runs; only the Telegram messages fail (visible in `docker compose logs grafana`).
+
+### Verify
+
+1. `docker compose ps grafana` shows `healthy`; http://localhost:3000 opens the dashboard.
+2. Test the Telegram connection: **Alerting → Contact points → telegram → Test**. A message arrives in your chat.
+3. End to end: with `ALERT_THRESHOLD_PCT=0.5`, the next alert written by Spark arrives in Telegram within about a minute.
