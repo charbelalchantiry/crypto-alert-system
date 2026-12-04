@@ -1,6 +1,6 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure) and 2 (producer) are built so far.
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer) and 3 (Spark streaming into TimescaleDB) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -86,6 +86,47 @@ A coin is only published when CoinGecko's `last_updated_at` is newer than the la
 python -m venv .venv
 .venv/bin/pip install -r producer/requirements-dev.txt   # Windows: .venv\Scripts\pip
 cd producer
+../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
+../.venv/bin/pytest
+```
+
+## Step 3: Spark Structured Streaming
+
+`spark/` runs a PySpark Structured Streaming job (Spark 4.0, local mode) that reads `prices.raw` from Kafka every `SPARK_TRIGGER_SECONDS` and writes each micro-batch to the `prices` hypertable.
+
+- Invalid messages (bad JSON, missing or non-positive price, missing timestamp) are counted, logged and dropped.
+- Writes use `INSERT ... ON CONFLICT (coin, ts) DO NOTHING`. Kafka delivery is at-least-once (producer restarts, replayed batches), so the same price can arrive twice; it is stored once.
+- Kafka offsets live in a checkpoint volume. After a restart or crash the job resumes from the last committed batch: no data skipped, no duplicates stored.
+
+### Run
+
+Add the new `SPARK_*` variables from `.env.example` to `.env`, then:
+
+```bash
+docker compose up -d --build
+```
+
+The first build downloads the Spark image (about 1 GB) and the Kafka connector.
+
+### Verify
+
+1. `docker compose ps spark-stream` shows `healthy` (about two minutes after start), and `docker compose logs spark-stream` shows `Batch N: ... inserted` lines.
+2. Prices arrive in TimescaleDB:
+
+   ```bash
+   docker compose exec timescaledb psql -U crypto -d crypto -c "SELECT coin, count(*), max(ts) FROM prices GROUP BY coin;"
+   ```
+
+   (Use your `POSTGRES_USER` / `POSTGRES_DB` values if you changed them. This form also works in PowerShell.)
+
+   Run it again a minute later: the counts grow and `max(ts)` moves forward.
+3. Restart safety: `docker compose restart spark-stream`. The logs continue with the next batch number (not `Batch 0`), and the counts keep growing: the job resumed from its checkpoint.
+
+### Tests and lint
+
+```bash
+.venv/bin/pip install -r spark/requirements-dev.txt   # Windows: .venv\Scripts\pip
+cd spark
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/pytest
 ```
