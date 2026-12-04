@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool, PoolTimeout
 
+from stream.alerts import ALERT_SQL, AlertRule, alert_params
 from stream.config import Config
 
 if TYPE_CHECKING:
@@ -98,10 +99,14 @@ def open_pool(cfg: Config) -> ConnectionPool:
 
 
 class PriceSink:
-    """foreachBatch target. An exception fails the query, so the batch is replayed on restart."""
+    """foreachBatch target: insert prices, then detect alerts, in one transaction.
 
-    def __init__(self, pool: ConnectionPool) -> None:
+    An exception fails the query, so the whole batch is replayed on restart.
+    """
+
+    def __init__(self, pool: ConnectionPool, rule: AlertRule) -> None:
         self._pool = pool
+        self._rule = rule
 
     def write_batch(self, batch: DataFrame, batch_id: int) -> None:
         rows, dropped = to_price_rows(batch.collect())
@@ -112,6 +117,18 @@ class PriceSink:
         with self._pool.connection() as conn, conn.cursor() as cur:
             cur.executemany(INSERT_SQL, rows)
             inserted = cur.rowcount
+            cur.execute(ALERT_SQL, alert_params(rows, self._rule))
+            alerts = cur.fetchall()
+        for coin, alert_type, change_pct, price_usd, ts in alerts:
+            log.warning(
+                "ALERT %s %s %+.2f%% in %d min, price %s at %s",
+                coin,
+                alert_type,
+                change_pct,
+                self._rule.window_minutes,
+                price_usd,
+                ts.isoformat(),
+            )
         log.info(
             "Batch %d: %d row(s), %d inserted, %d duplicate(s) skipped",
             batch_id,

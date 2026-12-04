@@ -7,7 +7,8 @@ from pathlib import Path
 
 from pyspark.sql import SparkSession
 
-from stream.config import ConfigError, load_config, setup_logging
+from stream.alerts import AlertRule
+from stream.config import Config, ConfigError, load_config, setup_logging
 from stream.job import read_prices
 from stream.sink import PriceSink, open_pool
 
@@ -18,6 +19,14 @@ HEARTBEAT_EVERY_SECONDS = 30
 
 def write_heartbeat(path: str) -> None:
     Path(path).write_text(str(time.time()), encoding="utf-8")
+
+
+def alert_rule(cfg: Config) -> AlertRule:
+    return AlertRule(
+        window_minutes=cfg.alert_window_minutes,
+        threshold_pct=cfg.alert_threshold_pct,
+        max_gap_seconds=cfg.alert_max_gap_seconds,
+    )
 
 
 def main() -> int:
@@ -36,16 +45,18 @@ def main() -> int:
     query = (
         read_prices(spark, cfg)
         .writeStream.queryName("prices_to_timescaledb")
-        .foreachBatch(PriceSink(pool).write_batch)
+        .foreachBatch(PriceSink(pool, alert_rule(cfg)).write_batch)
         .option("checkpointLocation", cfg.checkpoint_dir)
         .trigger(processingTime=f"{cfg.trigger_seconds} seconds")
         .start()
     )
     log.info(
-        "Streaming %s -> prices every %ds (checkpoint %s)",
+        "Streaming %s -> prices every %ds (checkpoint %s); alerts at +/-%s%% over %d min",
         cfg.kafka_topic,
         cfg.trigger_seconds,
         cfg.checkpoint_dir,
+        cfg.alert_threshold_pct,
+        cfg.alert_window_minutes,
     )
 
     try:

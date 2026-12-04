@@ -1,6 +1,6 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer) and 3 (Spark streaming into TimescaleDB) are built so far.
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB) and 4 (alerts) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -130,3 +130,35 @@ cd spark
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/pytest
 ```
+
+## Step 4: Alerts
+
+The Spark job detects price moves in every micro-batch, in the same transaction as the price insert, and writes them to the `alerts` table:
+
+- **SPIKE** / **DROP**: price changed by at least `ALERT_THRESHOLD_PCT` % compared with the price `ALERT_WINDOW_MINUTES` earlier, by event time (CoinGecko's `last_updated_at`).
+- **No false alerts after downtime**: no alert if there is no reference price at the start of the window, or if the data inside the window has a gap longer than `ALERT_MAX_GAP_SECONDS`.
+- **Cooldown**: at most one alert per coin and type per window.
+- **Idempotent**: a replayed batch cannot create a duplicate (`UNIQUE (coin, alert_type, window_minutes, ts)`).
+
+State lives in TimescaleDB (the price history), so the job itself stays stateless and restart-safe.
+
+### Verify
+
+Alerts need at least `ALERT_WINDOW_MINUTES` of continuous data. To see one quickly, set `ALERT_THRESHOLD_PCT=0.5` in `.env`, run `docker compose up -d spark-stream`, and wait:
+
+```bash
+docker compose logs spark-stream | grep ALERT
+docker compose exec timescaledb psql -U crypto -d crypto -c "SELECT coin, alert_type, change_pct, price_usd, ts FROM alerts ORDER BY ts DESC LIMIT 10;"
+```
+
+### Integration tests
+
+`spark/tests/test_alerts_db.py` runs the alert SQL against a real database (spike, drop, gaps, downtime, cooldown, replays). It needs an empty, disposable database:
+
+```bash
+docker compose exec timescaledb psql -U crypto -d crypto -c "CREATE DATABASE crypto_test;"
+cd spark
+TEST_DATABASE_URL=postgresql://crypto:<POSTGRES_PASSWORD>@localhost:5433/crypto_test ../.venv/bin/pytest
+```
+
+Without `TEST_DATABASE_URL` these tests are skipped.
