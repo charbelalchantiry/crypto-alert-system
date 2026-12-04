@@ -79,8 +79,7 @@ groups:
                 - evaluator:
                     type: gt
                     params: [0]
-        # $$ escapes Grafana's env-var expansion in provisioning files.
         annotations:
           summary: >-
-            <b>{{ $$labels.coin }} {{ $$labels.alert_type }}</b> {{ $$labels.change_pct }}% in
-            {{ $$labels.window_minutes }} min. Price {{ $$labels.price_usd }} USD at {{ $$labels.ts }}
+            <b>{{ $labels.coin }} {{ $labels.alert_type }}</b> {{ $labels.change_pct }}% in
+            {{ $labels.window_minutes }} min. Price {{ $labels.price_usd }} USD at {{ $labels.ts }}
