@@ -1,6 +1,8 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts), 5 (Grafana + Telegram), 6 (dbt) and 7 (Airflow) are built so far.
+[![CI](https://github.com/charbelalchantiry/crypto-alert-system/actions/workflows/ci.yml/badge.svg)](https://github.com/charbelalchantiry/crypto-alert-system/actions/workflows/ci.yml)
+
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts), 5 (Grafana + Telegram), 6 (dbt), 7 (Airflow) and 8 (CI) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -256,3 +258,17 @@ The first start takes about 2 to 3 minutes (database migration).
 1. `docker compose ps airflow` shows `healthy`.
 2. Open http://localhost:8081 and log in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD`. The `crypto_dbt` DAG is active.
 3. Trigger it once (the play button) and check that both tasks turn green. The logs of `dbt_build` end with `Done. PASS=22`.
+
+## Step 8: Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and on pull requests. Five jobs run in parallel:
+
+| Job | What it checks |
+|---|---|
+| Docker Compose config | `docker-compose.yml` is valid with the variables from `.env.example` |
+| Producer | ruff (lint + format) and pytest |
+| Spark job | ruff and pytest, including the alert SQL integration tests on a real TimescaleDB service container |
+| dbt | `db/init.sql` and sample data loaded into TimescaleDB, then `dbt build` twice (full, then incremental) and `dbt source freshness` |
+| Airflow | ruff and DAG integrity tests (imports cleanly, expected tasks, order and retries) with Airflow 3.3.2 |
+
+The CI databases use throwaway credentials that exist only inside the job.

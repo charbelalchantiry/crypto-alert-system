@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Throwaway credentials for the CI database containers only.
+jobs:
+  compose:
+    name: Docker Compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml with the example env
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+  producer:
+    name: Producer (ruff + pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: producer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: producer/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
+
+  spark:
+    name: Spark job (ruff + pytest, alert SQL on TimescaleDB)
+    runs-on: ubuntu-latest
+    services:
+      timescaledb:
+        image: timescale/timescaledb:2.19.3-pg17
+        env:
+          POSTGRES_USER: crypto
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: crypto
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crypto"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: spark
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"  # same as the apache/spark image
+          cache: pip
+          cache-dependency-path: spark/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - name: Create a disposable test database
+        env:
+          PGPASSWORD: ci-password
+        run: psql -h localhost -U crypto -d crypto -c "CREATE DATABASE crypto_test;"
+      - name: pytest (unit + alert SQL integration tests)
+        env:
+          TEST_DATABASE_URL: postgresql://crypto:ci-password@localhost:5432/crypto_test
+        run: pytest -q -rs
+
+  dbt:
+    name: dbt build on TimescaleDB
+    runs-on: ubuntu-latest
+    services:
+      timescaledb:
+        image: timescale/timescaledb:2.19.3-pg17
+        env:
+          POSTGRES_USER: crypto
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: crypto
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crypto"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: crypto
+      POSTGRES_PASSWORD: ci-password
+      POSTGRES_DB: crypto
+      PGPASSWORD: ci-password
+      DBT_PROFILES_DIR: ${{ github.workspace }}/dbt
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: dbt/requirements.txt
+      - run: pip install -r dbt/requirements.txt
+      - name: Create the schema (db/init.sql) and load sample data
+        run: |
+          psql -h localhost -U crypto -d crypto -v ON_ERROR_STOP=1 -f db/init.sql
+          psql -h localhost -U crypto -d crypto -v ON_ERROR_STOP=1 -f ci/seed.sql
+      - name: dbt build (models + tests)
+        working-directory: dbt
+        run: dbt build
+      - name: dbt build again (incremental run)
+        working-directory: dbt
+        run: dbt build
+      - name: dbt source freshness
+        working-directory: dbt
+        run: dbt source freshness
+
+  airflow:
+    name: Airflow DAG (ruff + import test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: airflow
+    env:
+      AIRFLOW_HOME: /tmp/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"  # same as the Airflow image
+      - name: Install Airflow 3.3.2 with its constraints
+        run: |
+          pip install "apache-airflow==3.3.2" pytest ruff \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
