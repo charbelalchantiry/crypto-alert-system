@@ -1,0 +1,20 @@
+name: crypto
+version: "1.0.0"
+profile: crypto
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+# Medallion layout in TimescaleDB:
+#   bronze = public.prices / public.alerts, written by the Spark job
+#   silver = cleaned, typed views
+#   gold   = aggregated tables for analysis and Grafana
+models:
+  crypto:
+    staging:
+      +schema: silver
+      +materialized: view
+    marts:
+      +schema: gold
+      +materialized: table

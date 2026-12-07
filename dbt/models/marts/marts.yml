@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: fct_ohlc_hourly
+    description: Hourly OHLC candles per coin (gold, incremental).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [coin, hour_start]
+    columns:
+      - name: coin
+        data_tests: [not_null]
+      - name: hour_start
+        data_tests: [not_null]
+      - name: n_points
+        data_tests: [not_null]
+
+  - name: fct_daily_volatility
+    description: Daily open/high/low/close, change, range, volatility and data coverage per coin (gold).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [coin, trade_date]
+    columns:
+      - name: coin
+        data_tests: [not_null]
+      - name: trade_date
+        data_tests: [not_null]
+
+  - name: fct_daily_alerts
+    description: SPIKE and DROP counts per coin and day (gold).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [coin, trade_date]

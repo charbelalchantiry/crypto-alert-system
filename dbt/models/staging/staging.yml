@@ -1,0 +1,27 @@
+version: 2
+
+models:
+  - name: stg_prices
+    description: Cleaned prices (silver).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [coin, ts]
+    columns:
+      - name: coin
+        data_tests: [not_null]
+      - name: ts
+        data_tests: [not_null]
+      - name: price_usd
+        data_tests: [not_null]
+
+  - name: stg_alerts
+    description: Alerts (silver).
+    columns:
+      - name: alert_id
+        data_tests: [unique, not_null]
+      - name: alert_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [SPIKE, DROP]

@@ -1,6 +1,6 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts) and 5 (Grafana + Telegram) are built so far.
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts), 5 (Grafana + Telegram) and 6 (dbt) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -190,3 +190,42 @@ Without real values Grafana still runs; only the Telegram messages fail (visible
 1. `docker compose ps grafana` shows `healthy`; http://localhost:3000 opens the dashboard.
 2. Test the Telegram connection: **Alerting → Contact points → telegram → Test**. A message arrives in your chat.
 3. End to end: with `ALERT_THRESHOLD_PCT=0.5`, the next alert written by Spark arrives in Telegram within about a minute.
+
+## Step 6: dbt (silver and gold)
+
+`dbt/` turns the raw tables into a medallion layout inside TimescaleDB:
+
+| Layer | Schema | Models |
+|---|---|---|
+| Bronze | `public` | `prices`, `alerts` (written by Spark) |
+| Silver | `silver` | `stg_prices`, `stg_alerts`: typed views with UTC hour and day |
+| Gold | `gold` | `fct_ohlc_hourly` (incremental OHLC candles), `fct_daily_volatility` (open, close, change, range, volatility, coverage), `fct_daily_alerts` (spikes and drops per day) |
+
+- `fct_ohlc_hourly` is incremental: each run recomputes only the latest hour (which may have been partial) and anything newer.
+- Volatility is the standard deviation of ~1-minute returns; returns across a gap longer than 3 minutes are excluded, so downtime does not look like volatility.
+- 17 data tests: unique keys, not-null columns, accepted alert types, candle consistency (`low <= open, close <= high`) and valid coverage.
+- Source freshness: `bronze.prices` warns after 5 minutes without data and errors after 30.
+
+The Grafana dashboard shows the gold layer as hourly candlesticks per coin and a 7-day summary table.
+
+### Run
+
+dbt is not a long-running service. Run it on demand (step 7 schedules it with Airflow):
+
+```bash
+docker compose run --rm dbt build              # models + tests
+docker compose run --rm dbt source freshness   # is the pipeline delivering data?
+```
+
+The first run builds the image. `dbt/` is mounted into the container, so model changes need no rebuild.
+
+### Verify
+
+1. `dbt build` ends with `Done. PASS=22 WARN=0 ERROR=0`.
+2. The gold tables have data:
+
+   ```bash
+   docker compose exec timescaledb psql -U crypto -d crypto -c "SELECT * FROM gold.fct_daily_volatility ORDER BY trade_date DESC, coin;"
+   ```
+
+3. In Grafana, the **hourly candles** and **Daily summary** panels show data.
