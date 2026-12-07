@@ -1,6 +1,6 @@
 # Crypto Pipeline v2
 
-Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts), 5 (Grafana + Telegram) and 6 (dbt) are built so far.
+Real-time crypto market pipeline. Work in progress: steps 1 (infrastructure), 2 (producer), 3 (Spark streaming into TimescaleDB), 4 (alerts), 5 (Grafana + Telegram), 6 (dbt) and 7 (Airflow) are built so far.
 
 ## Step 1: Infrastructure
 
@@ -210,7 +210,7 @@ The Grafana dashboard shows the gold layer as hourly candlesticks per coin and a
 
 ### Run
 
-dbt is not a long-running service. Run it on demand (step 7 schedules it with Airflow):
+dbt is not a long-running service. Airflow runs it every hour (step 7); you can also run it on demand:
 
 ```bash
 docker compose run --rm dbt build              # models + tests
@@ -229,3 +229,30 @@ The first run builds the image. `dbt/` is mounted into the container, so model c
    ```
 
 3. In Grafana, the **hourly candles** and **Daily summary** panels show data.
+
+## Step 7: Airflow
+
+Airflow 3 schedules the batch side. It runs as one container (`airflow standalone`: scheduler, API server, DAG processor and triggerer) and keeps its metadata in a separate `airflow` database on the same TimescaleDB server, so no extra database container is needed.
+
+DAG `crypto_dbt` (`airflow/dags/crypto_dbt.py`), every hour at :05:
+
+1. `source_freshness`: `dbt source freshness`. Fails when `bronze.prices` has had no new row for 30 minutes, so a dead streaming side shows up as a failed run.
+2. `dbt_build`: `dbt build` (models + tests), only after fresh data is confirmed.
+
+Each task retries twice, 2 minutes apart. dbt runs in its own virtualenv inside the image, so its dependencies never clash with Airflow's. The dbt project is mounted read-only; dbt's build artifacts go to `/tmp` in the container.
+
+### Run
+
+Add the `AIRFLOW_*` variables from `.env.example` to `.env` (generate `AIRFLOW_SECRET_KEY` with the command shown there), then:
+
+```bash
+docker compose up -d --build airflow
+```
+
+The first start takes about 2 to 3 minutes (database migration).
+
+### Verify
+
+1. `docker compose ps airflow` shows `healthy`.
+2. Open http://localhost:8081 and log in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD`. The `crypto_dbt` DAG is active.
+3. Trigger it once (the play button) and check that both tasks turn green. The logs of `dbt_build` end with `Done. PASS=22`.
